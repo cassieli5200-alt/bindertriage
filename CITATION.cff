@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+title: "bindertriage: audit and triage de novo protein binder designs"
+message: "If you use this software, please cite it and the underlying datasets."
+type: software
+version: 0.1.0
+authors:
+  - family-names: Li
+    given-names: Jiaqi
+    # orcid: "https://orcid.org/0000-0000-0000-0000"
+repository-code: "https://github.com/cassieli5200-alt/bindertriage"
+license: MIT
+abstract: >-
+  A library and CLI that measures how much a de novo binder design score is
+  worth on a dataset with experimental outcomes, with bootstrap confidence
+  intervals, and refuses to rank candidates by a score that has not been shown
+  to beat random selection.
+keywords:
+  - protein design
+  - binder design
+  - calibration
+  - AlphaFold
+references:
+  - type: article
+    title: "Crowdsourced Protein Design: Lessons From the Adaptyv EGFR Binder Competition"
+    authors:
+      - family-names: Cotet
+        given-names: Teodora
+    doi: 10.1101/2025.04.17.648362
+    year: 2025

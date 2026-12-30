@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bindertriage"
+version = "0.1.0"
+description = "Audit and triage de novo protein binder designs, with honest uncertainty"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = ["protein-design", "binder-design", "calibration", "alphafold", "triage"]
+dependencies = ["numpy>=1.23", "pandas>=1.5"]
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.6"]
+test = ["pytest>=7"]
+
+[project.scripts]
+bindertriage = "bindertriage.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"bindertriage._datafiles" = ["*.csv"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
