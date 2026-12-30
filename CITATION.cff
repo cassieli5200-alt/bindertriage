@@ -2,12 +2,13 @@ cff-version: 1.2.0
 title: "bindertriage: audit and triage de novo protein binder designs"
 message: "If you use this software, please cite it and the underlying datasets."
 type: software
-version: 0.1.0
+version: 0.2.0
+# TODO: replace with your name before publishing.
 authors:
-  - family-names: Li
-    given-names: Jiaqi
+  - family-names: YOUR-SURNAME
+    given-names: YOUR-GIVEN-NAME
     # orcid: "https://orcid.org/0000-0000-0000-0000"
-repository-code: "https://github.com/cassieli5200-alt/bindertriage"
+repository-code: "https://github.com/YOUR-USERNAME/bindertriage"
 license: MIT
 abstract: >-
   A library and CLI that measures how much a de novo binder design score is

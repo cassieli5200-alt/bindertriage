@@ -11,7 +11,7 @@ from typing import Sequence
 
 import numpy as np
 
-from .audit import LOWER_IS_BETTER, ScoreAudit, audit_score, _clean, _orient
+from .audit import ScoreAudit, audit_score, infer_lower_is_better, _clean, _orient
 
 
 @dataclass
@@ -83,7 +83,7 @@ def fit_calibrator(
     if y_arr.size == 0:
         raise ValueError("no finite (y, value) pairs to fit on")
     direction = (bool(lower_is_better) if lower_is_better is not None
-                 else name.lower() in LOWER_IS_BETTER)
+                 else infer_lower_is_better(name))
     v_or = _orient(v_arr, name, lower_is_better)
     order = np.argsort(v_or, kind="mergesort")
     xs, ys = v_or[order], y_arr[order].astype(float)

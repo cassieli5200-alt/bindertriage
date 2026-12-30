@@ -182,3 +182,89 @@ def test_metrics_agree_with_sklearn_when_it_is_installed():
         v = np.round(rng.normal(size=n), int(rng.integers(0, 3))).astype(float)
         assert _average_precision(y, v) == pytest.approx(sk.average_precision_score(y, v))
         assert _auc(y, v) == pytest.approx(sk.roc_auc_score(y, v))
+
+
+# --- direction inference on real-world column names -------------------------
+
+@pytest.mark.parametrize("name,expected", [
+    ("af3_rosetta_interface_dG", True),
+    ("af3_rosetta_interface_dG_SASA_ratio", True),
+    ("af2_pae_interaction", True),
+    ("af3_ipae", True),
+    ("boltz1_complex_ipde_avg", True),
+    ("af2_binder_aligned_rmsd", True),
+    ("pae_interaction", True),
+    # ipSAE is a confidence score despite the "sae"; must not be flipped
+    ("af3_ipSAE_min", False),
+    ("colab_ipSAE_min", False),
+    ("af3_iptm_avg", False),
+    ("af3_ptm_avg", False),
+    ("af2_plddt_binder", False),
+    ("af3_LIS", False),
+    ("af3_pDockQ2_max", False),
+    ("af3_pymol_delta_SASA", False),
+    ("af3_pymol_hbonds", False),
+    ("esm_pll", False),
+    ("iptm", False),
+])
+def test_direction_inference_on_real_column_names(name, expected):
+    from bindertriage.audit import infer_lower_is_better
+    assert infer_lower_is_better(name) is expected
+
+
+def test_audit_by_group_splits_and_skips_thin_groups():
+    import pandas as pd
+    from bindertriage.audit import audit_by_group
+    rng = np.random.default_rng(4)
+    frames = []
+    for target, n, n_pos in [("A", 120, 30), ("B", 120, 30), ("thin", 40, 1)]:
+        y = np.array([1] * n_pos + [0] * (n - n_pos))
+        v = np.where(y == 1, rng.normal(2, 1, n), rng.normal(0, 1, n))
+        frames.append(pd.DataFrame({"y": y, "s": v, "target": target}))
+    df = pd.concat(frames, ignore_index=True)
+    per = audit_by_group(df, "s", "target", "y", min_positives=3, n_bootstrap=200)
+    assert set(per) == {"A", "B"}, "group with 1 binder must be skipped"
+    assert all(a.informative for a in per.values())
+
+
+def test_audit_by_group_orders_best_first():
+    import pandas as pd
+    from bindertriage.audit import audit_by_group
+    rng = np.random.default_rng(9)
+    good_y = np.array([1] * 40 + [0] * 60)
+    good_v = np.where(good_y == 1, rng.normal(4, 1, 100), rng.normal(0, 1, 100))
+    bad_y = np.array([1] * 40 + [0] * 60)
+    bad_v = rng.normal(size=100)
+    df = pd.concat([
+        pd.DataFrame({"y": good_y, "s": good_v, "t": "strong"}),
+        pd.DataFrame({"y": bad_y, "s": bad_v, "t": "weak"}),
+    ], ignore_index=True)
+    per = audit_by_group(df, "s", "t", "y", n_bootstrap=300)
+    assert list(per)[0] == "strong"
+
+
+def test_pooled_vs_per_group_reports_spread():
+    import pandas as pd
+    from bindertriage.audit import audit_by_group, pooled_vs_per_group
+    rng = np.random.default_rng(12)
+    good_y = np.array([1] * 40 + [0] * 60)
+    df = pd.concat([
+        pd.DataFrame({"y": good_y,
+                      "s": np.where(good_y == 1, rng.normal(4, 1, 100), rng.normal(0, 1, 100)),
+                      "t": "strong"}),
+        pd.DataFrame({"y": good_y, "s": rng.normal(size=100), "t": "weak"}),
+    ], ignore_index=True)
+    pooled = audit_score(df["y"], df["s"], name="s", n_bootstrap=300)
+    per = audit_by_group(df, "s", "t", "y", n_bootstrap=300)
+    summary = pooled_vs_per_group(per, pooled)
+    assert summary["n_groups"] == 2
+    assert summary["best"] == "strong"
+    assert summary["worst"] == "weak"
+    assert summary["range"][0] < summary["range"][1]
+    assert "pooled AUC" in summary["verdict"]
+
+
+def test_pooled_vs_per_group_handles_no_groups():
+    from bindertriage.audit import pooled_vs_per_group
+    a = audit_score([1, 0, 1, 0], [4.0, 1, 3, 2], n_bootstrap=50)
+    assert pooled_vs_per_group({}, a)["n_groups"] == 0

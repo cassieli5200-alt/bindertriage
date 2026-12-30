@@ -4,8 +4,9 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .audit import audit_frame, audit_score, sign_stability, topk_precision
-from .data import SCORE_COLUMNS, available_datasets, load_adaptyv
+from .audit import (audit_by_group, audit_frame, audit_score, pooled_vs_per_group,
+                    sign_stability, topk_precision)
+from .data import SCORE_COLUMNS, TARGET_COLUMN, available_datasets, load_adaptyv
 from .triage import rank_designs
 
 
@@ -41,6 +42,33 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         mark = "  OK " if a.informative else "  -- "
         print(mark + str(a))
     print()
+
+    if args.by_target:
+        group_col = args.target_column or TARGET_COLUMN.get(args.table)
+        if not group_col or group_col not in tested.columns:
+            print(f"error: --by-target needs a target column; pass --target-column "
+                  f"(table has: {[c for c in tested.columns if tested[c].dtype == object]})",
+                  file=sys.stderr)
+            return 2
+        best_overall = audits[0].name if audits else None
+        score = args.scores[0] if args.scores else best_overall
+        per = audit_by_group(tested, score, group_col, args.outcome,
+                             min_positives=args.min_positives,
+                             n_bootstrap=args.bootstrap, seed=args.seed)
+        pooled = next(a for a in audits if a.name == score)
+        print(f"Per-target audit of {score} "
+              f"(groups with at least {args.min_positives} binder(s))")
+        print("-" * 78)
+        for name, a in per.items():
+            mark = "  OK " if a.informative else "  -- "
+            print(f"{mark}{name:<22} AUC={a.auc:.3f} [{a.auc_lo:.3f}, {a.auc_hi:.3f}]  "
+                  f"n={a.n:4d}  binders={a.n_positive:3d}")
+        summary = pooled_vs_per_group(per, pooled)
+        print(f"\n  {summary['verdict']}")
+        if summary["n_worse_than_random"]:
+            print(f"  {summary['n_worse_than_random']} target(s) significantly WORSE "
+                  f"than random: a fixed threshold on this score does not transfer.")
+        print()
 
     usable = [a for a in audits if a.informative]
     if not usable:
@@ -136,6 +164,12 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--scores", nargs="*", default=None)
     a.add_argument("--outcome", default="y")
     a.add_argument("--budget", type=int, default=96, help="plate size for the top-k summary")
+    a.add_argument("--by-target", action="store_true",
+                   help="also audit the best score separately within each target")
+    a.add_argument("--target-column", default=None,
+                   help="column holding the target name (default: known per dataset)")
+    a.add_argument("--min-positives", type=int, default=3,
+                   help="skip targets with fewer binders than this (default 3)")
     a.add_argument("--bootstrap", type=int, default=common["bootstrap"])
     a.add_argument("--seed", type=int, default=common["seed"])
     a.set_defaults(func=_cmd_audit)

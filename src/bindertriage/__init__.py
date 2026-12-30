@@ -8,15 +8,18 @@ from .audit import (
     ScoreAudit,
     audit_score,
     audit_frame,
+    audit_by_group,
+    pooled_vs_per_group,
+    infer_lower_is_better,
     topk_precision,
     sign_stability,
 )
 from .triage import TriageResult, fit_calibrator, rank_designs
 from .data import load_adaptyv, available_datasets
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __all__ = [
-    "ScoreAudit", "audit_score", "audit_frame", "topk_precision",
+    "ScoreAudit", "audit_score", "audit_frame", "audit_by_group", "pooled_vs_per_group", "infer_lower_is_better", "topk_precision",
     "sign_stability", "TriageResult", "fit_calibrator", "rank_designs",
     "load_adaptyv", "available_datasets",
 ]

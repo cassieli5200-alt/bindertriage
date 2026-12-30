@@ -8,23 +8,53 @@ should branch on.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, asdict
 from typing import Iterable, Sequence
 
 import numpy as np
 
-# Scores where a LOWER value means a better design. Anything not listed is
-# assumed higher-is-better. Callers can override per call.
+# Tokens that mark a score where a LOWER value means a better design. A column
+# name is split on separators and matched token-wise, so real-world names like
+# "af3_rosetta_interface_dG", "af2_pae_interaction" and "boltz1_ipae" are all
+# recognized without having to enumerate every predictor's prefix.
 LOWER_IS_BETTER = frozenset({
-    "pae_interaction", "pae", "ipae", "interface_pae", "ipae_min",
-    "rmsd", "binder_rmsd", "complex_rmsd", "ddg", "dg",
+    "pae", "ipae", "ipde", "pde",
+    "rmsd", "dg", "ddg", "sap", "energy",
 })
+# Deliberately NOT here: "score". Rosetta's *_binder_score is lower-is-better,
+# but most things called a score (ProTrek, confidence, similarity) are not, so
+# inferring from that word flips more columns than it fixes. Pass
+# lower_is_better=True explicitly for a Rosetta energy column.
+
+# Tokens that override the above when present: a name carrying one of these is
+# treated as higher-is-better even if it also carries a lower-is-better token.
+# "ipsae" is a confidence score, not an error, despite containing "sae".
+_HIGHER_OVERRIDE = frozenset({"ipsae", "iptm", "ptm", "plddt", "iplddt", "lis",
+                              "pdockq", "pdockq2", "dockq", "actifptm"})
+
+_TOKEN_SPLIT = re.compile(r"[^a-z0-9]+")
+
+
+def infer_lower_is_better(name: str) -> bool:
+    """Guess a score's direction from its name.
+
+    Returns True when a *lower* value should rank a design higher. The guess is
+    token-based: ``af3_rosetta_interface_dG`` yields ``dg`` and so counts as
+    lower-is-better, while ``af3_ipSAE_min`` carries the overriding ``ipsae``
+    token and does not. Always check this against your own columns, and pass
+    ``lower_is_better=`` explicitly when a name is ambiguous.
+    """
+    tokens = set(_TOKEN_SPLIT.split(name.lower()))
+    if tokens & _HIGHER_OVERRIDE:
+        return False
+    return bool(tokens & LOWER_IS_BETTER)
 
 
 def _orient(values: np.ndarray, name: str | None, lower_is_better: bool | None) -> np.ndarray:
     """Flip a score so that larger always means better."""
     if lower_is_better is None:
-        lower_is_better = name is not None and name.lower() in LOWER_IS_BETTER
+        lower_is_better = name is not None and infer_lower_is_better(name)
     return -values if lower_is_better else values
 
 
@@ -164,7 +194,8 @@ def audit_score(
     """
     y_arr, v_arr = _clean(y, values)
     v_or = _orient(v_arr, name, lower_is_better)
-    direction = bool(lower_is_better) if lower_is_better is not None else name.lower() in LOWER_IS_BETTER
+    direction = (bool(lower_is_better) if lower_is_better is not None
+                 else infer_lower_is_better(name))
 
     n, n_pos = int(y_arr.size), int(y_arr.sum())
     base = float(n_pos / n) if n else float("nan")
@@ -256,6 +287,61 @@ def topk_precision(
         "lift": float(obs / base) if base > 0 else float("nan"),
         "expected_hits": obs * k_eff,
         "expected_hits_random": base * k_eff,
+    }
+
+
+def audit_by_group(
+    frame,
+    score: str,
+    group_column: str,
+    outcome_column: str = "y",
+    *,
+    min_positives: int = 1,
+    **kwargs,
+) -> dict[str, ScoreAudit]:
+    """Audit one score separately within each group (usually each target).
+
+    A score can look strong pooled and be useless on your target: pooled
+    estimates are dominated by whichever target contributed most designs. This
+    splits the audit so that per-target behaviour is visible.
+
+    Groups with fewer than ``min_positives`` binders are skipped, since an AUC
+    from zero or one positive carries no information.
+    """
+    out = {}
+    for key, part in frame.groupby(group_column):
+        labelled = part[part[outcome_column].isin([0, 1])]
+        if labelled[outcome_column].sum() < min_positives:
+            continue
+        if labelled[outcome_column].nunique() < 2:
+            continue
+        out[str(key)] = audit_score(labelled[outcome_column], labelled[score],
+                                    name=score, **kwargs)
+    return dict(sorted(out.items(), key=lambda kv: -kv[1].auc))
+
+
+def pooled_vs_per_group(audits: dict[str, ScoreAudit], pooled: ScoreAudit) -> dict:
+    """Summarize how a pooled estimate relates to its per-group estimates."""
+    if not audits:
+        return {"n_groups": 0, "verdict": "no group had both classes"}
+    aucs = {k: v.auc for k, v in audits.items()}
+    informative = {k for k, v in audits.items() if v.informative}
+    worse_than_random = {k for k, v in audits.items()
+                         if np.isfinite(v.auc_hi) and v.auc_hi < 0.5}
+    return {
+        "n_groups": len(audits),
+        "pooled_auc": pooled.auc,
+        "per_group_auc": aucs,
+        "best": max(aucs, key=aucs.get),
+        "worst": min(aucs, key=aucs.get),
+        "range": (min(aucs.values()), max(aucs.values())),
+        "n_informative": len(informative),
+        "n_worse_than_random": len(worse_than_random),
+        "verdict": (
+            f"pooled AUC {pooled.auc:.3f}; per-group {min(aucs.values()):.3f} to "
+            f"{max(aucs.values()):.3f} across {len(audits)} groups; "
+            f"{len(informative)} of {len(audits)} clear random individually"
+        ),
     }
 
 

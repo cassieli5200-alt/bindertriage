@@ -5,8 +5,8 @@ from bindertriage.cli import main
 from bindertriage.data import SCORE_COLUMNS, available_datasets, load_adaptyv
 
 
-def test_both_campaigns_are_bundled():
-    assert available_datasets() == ["adaptyv_egfr_r1", "adaptyv_egfr_r2"]
+def test_all_campaigns_are_bundled():
+    assert available_datasets() == ["adaptyv_egfr_r1", "adaptyv_egfr_r2", "overath_binders"]
 
 
 def test_unknown_dataset_raises():
@@ -14,7 +14,7 @@ def test_unknown_dataset_raises():
         load_adaptyv("no_such_campaign")
 
 
-@pytest.mark.parametrize("name", ["adaptyv_egfr_r1", "adaptyv_egfr_r2"])
+@pytest.mark.parametrize("name", ["adaptyv_egfr_r1", "adaptyv_egfr_r2", "overath_binders"])
 def test_bundled_data_is_well_formed(name):
     df = load_adaptyv(name)
     assert len(df) > 100
@@ -69,3 +69,55 @@ def test_rank_cli_succeeds_on_informative_score(capsys):
     out = capsys.readouterr().out
     assert "P(bind)" in out
     assert "shortlisted 12" in out
+
+
+# --- Overath campaign -------------------------------------------------------
+
+def test_overath_matches_published_counts():
+    df = load_adaptyv("overath_binders")
+    assert len(df) == 3669
+    assert int(df["y"].sum()) == 394
+    assert df["target_id"].nunique() == 15
+
+
+def test_overath_carries_a_target_column():
+    from bindertriage.data import TARGET_COLUMN
+    assert TARGET_COLUMN["overath_binders"] == "target_id"
+    assert "target_id" in load_adaptyv("overath_binders").columns
+
+
+def test_overath_overlap_with_adaptyv_is_findable_and_documented():
+    # The Overath set re-uses designs from both Adaptyv rounds. Anyone treating
+    # one as a held-out test for the other must be able to find and drop them.
+    import bindertriage.data as data_mod
+    df = load_adaptyv("overath_binders")
+    overlap = df[df["source"].str.startswith("Adaptyv binder comp")]
+    assert len(overlap) == 302, "overlap size changed; update the README caveat"
+    assert "OVERLAP" in data_mod.__doc__
+    remaining = df[~df["source"].str.startswith("Adaptyv binder comp")]
+    assert len(remaining) == 3367
+
+
+def test_af3_ipsae_min_is_the_best_single_score_on_overath():
+    # Reproduces the central claim of Overath et al. 2025 from our own code.
+    from bindertriage import audit_frame
+    from bindertriage.data import SCORE_COLUMNS
+    df = load_adaptyv("overath_binders")
+    audits = audit_frame(df, SCORE_COLUMNS["overath_binders"], "y", n_bootstrap=0)
+    assert audits[0].name == "af3_ipSAE_min"
+    assert audits[0].auc > 0.75
+
+
+def test_audit_cli_by_target(capsys):
+    code = main(["audit", "overath_binders", "--by-target", "--bootstrap", "150"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "Per-target audit" in out
+    assert "Mdm2" in out
+    assert "clear random individually" in out
+
+
+def test_audit_cli_by_target_needs_a_target_column(capsys):
+    code = main(["audit", "adaptyv_egfr_r2", "--by-target", "--bootstrap", "50"])
+    assert code == 2
+    assert "needs a target column" in capsys.readouterr().err
